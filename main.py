@@ -42,6 +42,8 @@ FE_HIGH = 15
 MIN_BARS = 12
 INSURANCE_BARS = 12
 INS_HOLD_BARS = 4
+FS_MAX_HOLD_BARS = 30
+STOP_SLIP_BPS = 10000
 
 
 class Bot:
@@ -86,9 +88,10 @@ class Bot:
                  "max_slippage_bps": MAX_SLIP_BPS}
         return order, qty
 
-    def _sell_all(self, held_qty):
+    def _sell_all(self, held_qty, urgent=False):
+        slip = STOP_SLIP_BPS if urgent else MAX_SLIP_BPS
         return {"side": "sell", "symbol": SYMBOL, "qty": held_qty,
-                "max_slippage_bps": MAX_SLIP_BPS}
+                "max_slippage_bps": slip}
 
     # -- main ------------------------------------------------------------
     def on_batch(self, state, batch):
@@ -176,11 +179,13 @@ class Bot:
                     return [order]
                 return []
             timed = cl[3] and cl[2] >= INS_HOLD_BARS
-            if drop <= -FS_EXIT_BPS or cpnl >= FS_TP_BPS or cpnl <= -FS_SL_BPS or trend_dn or timed:
+            stale = not cl[3] and cl[2] >= FS_MAX_HOLD_BARS
+            if drop <= -FS_EXIT_BPS or cpnl >= FS_TP_BPS or cpnl <= -FS_SL_BPS or trend_dn or timed or stale:
                 self.fclip = None
                 self.flow = price
                 self.since_trade = 0
-                return [self._sell_all(qty)] if qty > 0 else []
+                urgent = cpnl <= -FS_SL_BPS
+                return [self._sell_all(qty, urgent=urgent)] if qty > 0 else []
             return []
 
         self.flow = price if self.flow is None else min(self.flow, price)
@@ -227,7 +232,7 @@ class Bot:
             self.low = None
             self.flow = price
             self.fclip = None
-            return [self._sell_all(qty)]
+            return [self._sell_all(qty, urgent=True)]
         order, _ = self._sell_clip(state, SELL_CLIP, qty, close_int)
         self.since_trade = 0
         return [order] if order is not None else []
@@ -243,7 +248,7 @@ class Bot:
                 self.low = None
                 self.flow = price
                 self.fclip = None
-                return [self._sell_all(qty)]
+                return [self._sell_all(qty, urgent=True)]
             self.mode = "out"
             self.since_trade = 0
             self.swings = []
